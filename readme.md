@@ -67,6 +67,7 @@ console.log(ZP);
 | `scrollbars`         | Boolean | `true`  | Show scrollbars                       |
 | `scrollbarsWidth`    | Number  | `14`    | *px* scrollbars size                  |
 | `fitOnInit`          | Boolean | `true`  | Fix canvas into viewport on init      |
+| `fitScaleMax`        | Number  | `1`     | Max scale `fit()` can reach           |
 | `canDrag`            | Boolean | `true`  | If canvas can be pointer-dragged      |
 | `canPinch`           | Boolean | `true`  | Allow two-finger pinch                |
 
@@ -78,8 +79,8 @@ console.log(ZP);
 | `onScale()`    | Triggered on scale change        |
 | `onPan()`      | Triggered on pan (pointermove)   |
 | `onChange()`   | Triggered on: init, pan, scale   |
-| `onPanStart()` | Triggered on pan (pointerdown)   |
-| `onPanEnd()`   | Triggered on pan (pointerup)     |
+| `onPanStart()` | Triggered once when a pan starts |
+| `onPanEnd()`   | Triggered once when a pan ends   |
 
 ## Methods
 
@@ -91,6 +92,7 @@ console.log(ZP);
 | `scaleDown()`                         |                       | Scale down. Alias for `scaleDelta(-1)`         |
 | `scaleDelta(delta)`                   |                       | Scale by delta                                 |
 | `resize(width, height)`               |                       | Change canvas `width` and `height`             |
+| `destroy()`                           |                       | Remove listeners and created elements          |
 | `updateScrollbars()`                  |                       | Reposition and resize scrollbars               |
 | `fit()`                               |                       | Fit canvas into viewport center (*contain*)    |
 | `getArea()`                           | {width, height}       | Get fictive *"scroll area"* size               |

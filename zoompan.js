@@ -5,7 +5,7 @@ const elNew = (tag, prop) => Object.assign(document.createElement(tag), prop);
 const clamp = (val, min, max) => Math.min(Math.max(val, min), max);
 const noop = () => { };
 const pointsDistance = (x1, x2, y1, y2) => Math.hypot(x2 - x1, y2 - y1);
-const dragHandler = (el, evFn = {}) => {
+const dragHandler = (el, evFn = {}, signal) => {
     const onUp = (evt) => {
         removeEventListener("pointermove", evFn.onMove);
         removeEventListener("pointerup", onUp);
@@ -14,11 +14,11 @@ const dragHandler = (el, evFn = {}) => {
     };
     el.addEventListener("pointerdown", (evt) => {
         evt.preventDefault();
-        addEventListener("pointermove", evFn.onMove);
-        addEventListener("pointerup", onUp);
-        addEventListener("pointercancel", onUp);
+        addEventListener("pointermove", evFn.onMove, { signal });
+        addEventListener("pointerup", onUp, { signal });
+        addEventListener("pointercancel", onUp, { signal });
         evFn.onDown?.(evt);
-    });
+    }, { signal });
 };
 
 /**
@@ -50,6 +50,7 @@ class ZoomPan {
                 padd: 40,
                 panStep: 50,
                 fitOnInit: true,
+                fitScaleMax: 1, // Max scale fit() can reach. Raise it to enlarge small canvases
                 canDrag: true,
                 canPinch: true,
                 scrollbars: true,
@@ -79,6 +80,10 @@ class ZoomPan {
      * @return {this} instance
      */
     init() {
+        // Aborting it removes every listener at once (see destroy)
+        this.abortController = new AbortController();
+        const { signal } = this.abortController;
+
         this.elParent.classList.add("zoompan");
         this.elParent.style.setProperty("--scrollbarsWidth", this.scrollbars ? this.scrollbarsWidth : 0);
 
@@ -117,7 +122,7 @@ class ZoomPan {
                     const area = this.getArea();
                     this.panTo(this.offsetX - (area.width / this.elTrackX.offsetWidth) * ev.movementX, this.offsetY);
                 }
-            });
+            }, signal);
 
             // Vertical scrollbar track drag:
             dragHandler(this.elTrackY, {
@@ -133,7 +138,7 @@ class ZoomPan {
                     const area = this.getArea();
                     this.panTo(this.offsetX, this.offsetY - (area.height / this.elTrackY.offsetHeight) * ev.movementY);
                 }
-            });
+            }, signal);
         }
 
 
@@ -151,22 +156,25 @@ class ZoomPan {
 
         // Pointers
 
-        const pointers = {
-            mouse: new Map(),
-            touch: new Map(),
-        };
+        // Pressed pointers of any type (mouse, touch, pen) by pointerId
+        const pointers = new Map();
 
-        const pointersUpdate = (ev) => pointers[ev.pointerType].set(ev.pointerId, ev);
-        const pointersDelete = (ev) => pointers[ev.pointerType].delete(ev.pointerId);
+        // Pan starts on press if allowed, or later: on the second finger (pinch),
+        // or if canDrag becomes true during the press. Until then the press is left
+        // to the canvas content (i.e: to drag a layer or edit a text).
+        const startPan = (ev) => {
+            const isPinch = this.canPinch && pointers.size === 2;
+            if (this.isDrag || !(this.canDrag || isPinch)) return;
+            this.isDrag = true;
+            this.onPanStart(ev);
+        };
 
         const handlePointer = (ev) => {
             // Just keep in mind that this function can be called sequentially on  
             // multiple pointers-move. If you understand that, you're good to go.
 
-            const pointersType = pointers[ev.pointerType];
-            const pointsEvts = pointersType.values();
-            const pointersTot = pointersType.size;
-            this.isPinch = pointersTot === 2;
+            const pointsEvts = pointers.values();
+            this.isPinch = pointers.size === 2;
 
             const pointer1 = pointsEvts.next().value;
             const pointer2 = pointsEvts.next().value;
@@ -206,56 +214,79 @@ class ZoomPan {
         };
 
         const onStart = (ev) => {
-            ev.preventDefault();
-            pointersUpdate(ev);
+            pointers.set(ev.pointerId, ev);
+            startPan(ev);
 
-            this.isDrag = true;
+            if (this.isDrag) {
+                ev.preventDefault();
+            }
 
-            addEventListener("pointermove", onMove);
-            addEventListener("pointerup", onEnd);
-            addEventListener("pointercancel", onEnd);
-
-            this.onPanStart(ev);
+            addEventListener("pointermove", onMove, { signal });
+            addEventListener("pointerup", onEnd, { signal });
+            addEventListener("pointercancel", onEnd, { signal });
         };
 
         const onMove = (ev) => {
-            pointersUpdate(ev);
+            // Ignore pointers not pressed inside the viewport (i.e: a hovering mouse)
+            if (!pointers.has(ev.pointerId)) return;
+            pointers.set(ev.pointerId, ev);
+            startPan(ev);
             handlePointer(ev);
         };
 
         const onEnd = (ev) => {
-            pointersDelete(ev);
+            if (!pointers.delete(ev.pointerId)) return;
 
-            const pointersType = pointers[ev.pointerType];
-            const pointersTot = pointersType.size;
+            this.pinchDistance = 0;
+            this.isPinch = pointers.size === 2;
 
-            if (pointersTot < 2) {
-                this.pinchDistance = 0;
-            }
+            if (pointers.size > 0) return;
 
-            if (pointersTot === 0) {
+            removeEventListener("pointermove", onMove);
+            removeEventListener("pointerup", onEnd);
+            removeEventListener("pointercancel", onEnd);
+
+            if (this.isDrag) {
                 this.isDrag = false;
-
-                removeEventListener("pointermove", onMove);
-                removeEventListener("pointerup", onEnd);
-                removeEventListener("pointercancel", onEnd);
+                this.onPanEnd(ev);
             }
-
-            this.onPanEnd();
         };
 
-        this.elViewport.addEventListener("pointerdown", onStart, { passive: false });
+        this.elViewport.addEventListener("pointerdown", onStart, { passive: false, signal });
 
-        // Fix pan on browser resize
-        addEventListener("resize", () => {
+        // Fix pan when the viewport changes size (browser resize, a side panel opens...)
+        let { width: widthOld, height: heightOld } = this.getViewport();
+        this.resizeObserver = new ResizeObserver(() => {
+            const { width, height } = this.getViewport();
+            if (width === widthOld && height === heightOld) return;
+            widthOld = width;
+            heightOld = height;
             this.panTo(this.offsetX, this.offsetY);
         });
+        this.resizeObserver.observe(this.elViewport);
 
         // Emit init is done: 
         this.onInit();
         this.onChange();
 
         return this;
+    }
+
+    /**
+     * Remove listeners and all the elements created by init.
+     * PS: the canvas content is removed too.
+     */
+    destroy() {
+        this.abortController.abort();
+        this.resizeObserver.disconnect();
+        this.isDrag = false;
+        this.isPinch = false;
+        this.pinchDistance = 0;
+        this.elViewport.remove();
+        this.elTrackX?.remove();
+        this.elTrackY?.remove();
+        this.elParent.classList.remove("zoompan");
+        this.elParent.style.removeProperty("--scrollbarsWidth");
     }
 
     /**
@@ -311,12 +342,12 @@ class ZoomPan {
 
     /**
      * Fit (contain) canvas into viewport center.
-     * Scale to fit original size (1.0) or less with "padd" spacing
+     * Scale to fit with "padd" spacing, up to fitScaleMax (default: original size, 1.0)
      */
     fit() {
         const wRatio = this.elViewport.clientWidth / (this.elCanvas.clientWidth + this.padd * 2);
         const hRatio = this.elViewport.clientHeight / (this.elCanvas.clientHeight + this.padd * 2);
-        const fitRatio = +Math.min(1, wRatio, hRatio).toFixed(1);
+        const fitRatio = Math.min(this.fitScaleMax, wRatio, hRatio);
         this.scaleTo(fitRatio);
         this.panTo(0, 0);
         return this;
@@ -384,10 +415,6 @@ class ZoomPan {
 
         this.elThumbX.style.transition = `width ${scaleDuration}ms, left ${translateDuration}ms`;
         this.elThumbY.style.transition = `height ${scaleDuration}ms, top ${translateDuration}ms`;
-        this.elCanvas.addEventListener("transitionend", () => {
-            this.elThumbX.style.transition = `width 0, left 0`;
-            this.elThumbY.style.transition = `height 0, top 0`;
-        }, { once: true });
 
         this.elThumbX.style.width = `${widthPercent}%`;
         this.elThumbX.style.left = `${leftPercent}%`;
@@ -517,9 +544,6 @@ class ZoomPan {
         const translateDuration = this.isDrag ? 0 : this.transitionDuration;
 
         this.elCanvas.style.transition = `scale ${scaleDuration}ms, translate ${translateDuration}ms`;
-        this.elCanvas.addEventListener("transitionend", () => {
-            this.elCanvas.style.transition = `scale 0, translate 0`;
-        }, { once: true });
 
         this.elCanvas.style.scale = this.scale;
         this.elCanvas.style.translate = `${this.offsetX}px ${this.offsetY}px`;
