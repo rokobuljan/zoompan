@@ -1,6 +1,6 @@
 {
   "name": "@rbuljan/zoompan",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Zoomable and pannable area with scrollbars. Inspired by graphical editors like Photoshop.",
   "main": "zoompan.js",
   "directories": {
@@ -13,7 +13,14 @@
     "type": "git",
     "url": "git+https://github.com/rokobuljan/zoompan.git"
   },
-  "keywords": ["Pan", "Zoom", "Scale", "Canvas", "Graphic editor", "Scrollable"],
+  "keywords": [
+    "Pan",
+    "Zoom",
+    "Scale",
+    "Canvas",
+    "Graphic editor",
+    "Scrollable"
+  ],
   "author": "Roko C. Buljan",
   "license": "MIT",
   "bugs": {
